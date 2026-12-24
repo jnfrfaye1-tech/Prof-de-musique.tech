@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14213D">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Prof de musique 2.0</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+:root{--nuit:#14213D;--vert:#1E5E45;--fond:#F2F3F5;--bord:#C2C6CD;--texte:#111827;--texte2:#4B5563}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fond);color:var(--texte);font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:17px;line-height:1.45;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#app{max-width:560px;margin:0 auto;padding:16px}
+h1{font-size:24px;margin:2px 0 0;color:var(--nuit)}
+h2{font-size:18px;margin:22px 0 8px;color:var(--nuit)}
+p{margin:8px 0}
+.petit{font-size:14px;color:var(--texte2)}
+.centre{text-align:center;margin-top:40px}
+.logo{display:block;margin:30px auto 10px;width:84px;height:84px;border-radius:20px}
+.titre-connexion{text-align:center}
+label{display:block;font-weight:700;margin:16px 0 6px}
+input{width:100%;min-height:52px;padding:10px 12px;font-size:18px;border:1px solid #7F8692;border-radius:12px;background:#fff}
+input:focus,button:focus-visible{outline:3px solid #3B6FD1;outline-offset:2px}
+.btn,.btn-sec{display:block;width:100%;min-height:52px;margin-top:16px;border-radius:12px;font-size:17px;font-weight:700;cursor:pointer}
+.btn{background:var(--nuit);color:#fff;border:0}
+.btn-sec{background:#fff;color:var(--nuit);border:1px solid var(--nuit)}
+.btn-vert{background:var(--vert)}
+.btn:disabled{opacity:.6}
+.msg{min-height:24px;font-weight:700}
+.erreur{color:#B42318}
+.entete{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.entete .btn-sec{width:auto;min-height:44px;margin:0;padding:0 14px;font-size:15px}
+.barre{height:12px;background:#D5D8DD;border-radius:6px;overflow:hidden;margin:6px 0 4px}
+.barre div{height:100%;background:var(--vert)}
+.carte{display:flex;align-items:center;gap:12px;width:100%;min-height:68px;margin:8px 0;padding:10px 12px;text-align:left;font:inherit;color:inherit;background:#fff;border:1px solid var(--bord);border-radius:14px;cursor:pointer}
+.carte .num{flex:none;display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;background:var(--nuit);color:#fff;font-weight:700;font-size:15px}
+.carte-texte{flex:1;display:flex;flex-direction:column}
+.carte-texte small{color:var(--texte2);font-size:13px}
+.badge{flex:none;padding:5px 10px;border-radius:20px;font-size:13px;font-weight:700;white-space:nowrap}
+.badge.non_commencee{background:#E3E5E9;color:#374151}
+.badge.en_cours{background:#DCE3F2;color:var(--nuit)}
+.badge.acquise{background:#DDEFE6;color:var(--vert)}
+.bandeau{background:#E3E5E9;border-radius:10px;padding:8px 12px;font-size:14px;margin:10px 0}
+.bloc{background:#fff;border:1px solid var(--bord);border-radius:14px;padding:12px 14px;margin:12px 0}
+.bloc h3{margin:0 0 4px;font-size:15px;color:var(--texte2);text-transform:uppercase;letter-spacing:.03em}
+.retour{background:none;border:0;color:var(--nuit);font-size:17px;font-weight:700;min-height:44px;padding:0;cursor:pointer}
+.vide{color:var(--texte2);font-style:italic}
+</style>
+</head>
+<body>
+<div id="app"><p class="centre">Chargement…</p></div>
+<noscript><p style="padding:16px">Cette application a besoin de JavaScript.</p></noscript>
+
+<script>
+// Adresse du projet et clé publique (faites pour être publiques : les règles de sécurité de la base protègent les données).
+const SUPABASE_URL = "https://dmysjzwqdawzifkshcus.supabase.co";
+const CLE_PUBLIQUE = "sb_publishable_Ne3ZPriMse_dXpUfdkDvSg_Ytq4YRNP";
+const EMAIL_DOMAINE = "@eleves.profmusique.example";
+const VERSION = "1.1";
+
+const sb = supabase.createClient(SUPABASE_URL, CLE_PUBLIQUE);
+const app = document.getElementById("app");
+const ETATS = { non_commencee: "Non commencée", en_cours: "En cours", acquise: "Acquise" };
+
+let etat = { user: null, profil: null, classe: null, chapitres: [], progression: {}, horsLigne: false };
+let installEvt = null;
+
+// ---------- Outils ----------
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+};
+const cleCache = (id) => "pdm_cache_" + id;
+const cleFile = (id) => "pdm_file_" + id;
+
+// Crée un élément sans jamais interpréter du HTML (sécurité : les textes viennent de la base).
+function h(tag, attrs, ...enfants) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v === null || v === undefined) continue;
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const c of enfants.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  }
+  return e;
+}
+function monter(...noeuds) {
+  // Aplatit les listes et ignore les éléments vides (null, false) avant d'afficher.
+  const liste = noeuds.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false);
+  app.replaceChildren(...liste);
+  window.scrollTo(0, 0);
+}
+function badge(statut) { return h("span", { class: "badge " + statut }, ETATS[statut]); }
+
+function zoneInstaller() {
+  const z = h("div", { class: "zone-installer" });
+  if (installEvt) z.append(h("button", { class: "btn-sec", type: "button", onclick: installer }, "Installer l’application"));
+  return z;
+}
+async function installer() {
+  if (!installEvt) return;
+  installEvt.prompt();
+  await installEvt.userChoice;
+  installEvt = null;
+  document.querySelectorAll(".zone-installer").forEach((z) => z.replaceChildren());
+}
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installEvt = e;
+  document.querySelectorAll(".zone-installer").forEach((z) => {
+    z.replaceChildren(h("button", { class: "btn-sec", type: "button", onclick: installer }, "Installer l’application"));
+  });
+});
+
+// ---------- Synchronisation de la progression ----------
+function appliquerFile() {
+  for (const it of LS.get(cleFile(etat.user.id), [])) etat.progression[it.lecon_id] = it.statut;
+}
+async function synchroniser() {
+  const uid = etat.user && etat.user.id;
+  if (!uid || !navigator.onLine) return;
+  const file = LS.get(cleFile(uid), []);
+  if (!file.length) return;
+  const restants = [];
+  for (const it of file) {
+    try {
+      const { error } = await sb.from("progression_eleve").upsert(
+        { eleve_id: uid, lecon_id: it.lecon_id, statut: it.statut, derniere_activite: it.date },
+        { onConflict: "eleve_id,lecon_id" }
+      );
+      if (error) restants.push(it);
+    } catch (e) { restants.push(it); }
+  }
+  LS.set(cleFile(uid), restants);
+}
+async function changerStatut(leconId, statut) {
+  const uid = etat.user.id;
+  etat.progression[leconId] = statut;
+  const cache = LS.get(cleCache(uid), {});
+  cache.progression = etat.progression;
+  LS.set(cleCache(uid), cache);
+  const file = LS.get(cleFile(uid), []);
+  file.push({ lecon_id: leconId, statut, date: new Date().toISOString() });
+  LS.set(cleFile(uid), file);
+  await synchroniser();
+}
+window.addEventListener("online", synchroniser);
+
+// ---------- Chargement des données ----------
+async function charger() {
+  monter(h("p", { class: "centre" }, "Chargement…"));
+  const uid = etat.user.id;
+  try {
+    const r1 = await sb.from("profil").select("nom, matricule, classe_id").eq("id", uid).single();
+    if (r1.error) throw r1.error;
+    const r2 = await sb.from("classe").select("niveau, nom").eq("id", r1.data.classe_id).single();
+    if (r2.error) throw r2.error;
+    const r3 = await sb.from("chapitre")
+      .select("id, ordre, titre, lecon(id, ordre, titre, objectif, contenu, duree_min, mois_phares, semaine_phares, ref_manuel, page_manuel)")
+      .eq("niveau", r2.data.niveau)
+      .order("ordre")
+      .order("ordre", { referencedTable: "lecon" });
+    if (r3.error) throw r3.error;
+    const r4 = await sb.from("progression_eleve").select("lecon_id, statut");
+    if (r4.error) throw r4.error;
+
+    etat.profil = r1.data;
+    etat.classe = r2.data;
+    etat.chapitres = r3.data;
+    etat.progression = Object.fromEntries(r4.data.map((p) => [p.lecon_id, p.statut]));
+    etat.horsLigne = false;
+    await synchroniser();
+    appliquerFile();
+    LS.set(cleCache(uid), { profil: etat.profil, classe: etat.classe, chapitres: etat.chapitres, progression: etat.progression });
+    LS.set("pdm_dernier", uid);
+  } catch (err) {
+    const c = LS.get(cleCache(uid), null);
+    if (!c) return ecranErreur("Impossible de charger tes leçons. Vérifie ta connexion internet puis réessaie.");
+    Object.assign(etat, c, { horsLigne: true });
+    appliquerFile();
+  }
+  ecranAccueil();
+}
+
+// ---------- Écrans ----------
+function ecranConnexion(message) {
+  const idf = h("input", { id: "idf", type: "text", autocomplete: "username", autocapitalize: "characters", spellcheck: "false", required: "true" });
+  const code = h("input", { id: "code", type: "password", inputmode: "numeric", pattern: "[0-9]*", maxlength: "6", autocomplete: "current-password", required: "true" });
+  const msg = h("p", { class: "msg erreur", role: "alert" }, message || "");
+  const btn = h("button", { class: "btn", type: "submit" }, "Se connecter");
+  const form = h("form", {
+    onsubmit: async (ev) => {
+      ev.preventDefault();
+      btn.disabled = true;
+      btn.textContent = "Connexion…";
+      msg.textContent = "";
+      const identifiant = idf.value.trim().toLowerCase().replace(/\s+/g, "");
+      const { data, error } = await sb.auth.signInWithPassword({ email: identifiant + EMAIL_DOMAINE, password: code.value.trim() });
+      if (error) {
+        msg.textContent = navigator.onLine ? "Identifiant ou code incorrect." : "Pas de connexion internet.";
+        btn.disabled = false;
+        btn.textContent = "Se connecter";
+        return;
+      }
+      etat.user = data.user;
+      await charger();
+    }
+  },
+    h("label", { for: "idf" }, "Identifiant (le code écrit sur ta fiche)"), idf,
+    h("label", { for: "code" }, "Code personnel (6 chiffres)"), code,
+    msg, btn);
+  monter(
+    h("img", { class: "logo", src: "icon-192.png", alt: "" }),
+    h("div", { class: "titre-connexion" }, h("h1", {}, "Prof de musique 2.0"), h("p", { class: "petit" }, "Connecte-toi avec ta fiche de connexion.")),
+    form,
+    zoneInstaller(),
+    h("p", { class: "petit centre" }, "Sur iPhone : touche « Partager » puis « Sur l’écran d’accueil » pour installer l’application."),
+    h("p", { class: "petit centre" }, "Version " + VERSION)
+  );
+}
+
+function ecranErreur(texte) {
+  monter(
+    h("h1", {}, "Oups"),
+    h("p", {}, texte),
+    h("button", { class: "btn", type: "button", onclick: charger }, "Réessayer"),
+    h("button", { class: "btn-sec", type: "button", onclick: deconnexion }, "Quitter")
+  );
+}
+
+function carteLecon(ch, l) {
+  const statut = etat.progression[l.id] || "non_commencee";
+  return h("button", { class: "carte", type: "button", onclick: () => ecranLecon(ch, l) },
+    h("span", { class: "num" }, ch.ordre + "." + l.ordre),
+    h("span", { class: "carte-texte" }, h("strong", {}, l.titre), l.mois_phares ? h("small", {}, "Prévu en " + l.mois_phares.toLowerCase()) : null),
+    badge(statut));
+}
+
+function ecranAccueil() {
+  const toutes = etat.chapitres.flatMap((c) => c.lecon || []);
+  const nbAcquises = toutes.filter((l) => etat.progression[l.id] === "acquise").length;
+  const pct = toutes.length ? Math.round((nbAcquises / toutes.length) * 100) : 0;
+  monter(
+    h("div", { class: "entete" },
+      h("div", {}, h("p", { class: "petit" }, "Classe de " + etat.classe.niveau + " " + etat.classe.nom), h("h1", {}, "Bonjour " + etat.profil.nom)),
+      h("button", { class: "btn-sec", type: "button", onclick: deconnexion }, "Quitter")),
+    etat.horsLigne ? h("div", { class: "bandeau" }, "Pas de connexion : tu vois les leçons enregistrées. Ton travail sera envoyé au retour d’internet.") : null,
+    h("div", { class: "bloc" },
+      h("strong", {}, nbAcquises + " leçon" + (nbAcquises > 1 ? "s" : "") + " acquise" + (nbAcquises > 1 ? "s" : "") + " sur " + toutes.length),
+      h("div", { class: "barre", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(toutes.length), "aria-valuenow": String(nbAcquises) }, h("div", { style: "width:" + pct + "%" }))),
+    etat.chapitres.map((ch) => h("section", {},
+      h("h2", {}, "Chapitre " + ch.ordre + " : " + ch.titre),
+      (ch.lecon || []).map((l) => carteLecon(ch, l)))),
+    zoneInstaller(),
+    h("p", { class: "petit centre" }, "Version " + VERSION)
+  );
+}
+
+function ecranLecon(ch, l) {
+  if ((etat.progression[l.id] || "non_commencee") === "non_commencee") changerStatut(l.id, "en_cours");
+  const statut = etat.progression[l.id] || "en_cours";
+  const paragraphes = l.contenu
+    ? l.contenu.split(/\n{2,}/).map((p) => h("p", {}, p))
+    : [h("p", { class: "vide" }, "Le contenu de cette leçon sera ajouté bientôt. Ton professeur te donne le cours en classe.")];
+  const manuel = [l.ref_manuel, l.page_manuel].filter(Boolean).join(", ");
+  monter(
+    h("button", { class: "retour", type: "button", onclick: ecranAccueil }, "← Retour aux leçons"),
+    h("p", { class: "petit" }, "Chapitre " + ch.ordre + " : " + ch.titre),
+    h("h1", {}, l.titre),
+    h("p", {}, badge(statut)),
+    l.objectif ? h("div", { class: "bloc" }, h("h3", {}, "Ce que tu dois savoir faire"), h("p", {}, l.objectif)) : null,
+    h("div", { class: "bloc" }, h("h3", {}, "Le cours"), paragraphes),
+    manuel ? h("div", { class: "bloc" }, h("h3", {}, "Pour réviser dans le manuel"), h("p", {}, manuel)) : null,
+    h("button", { class: "btn btn-vert", type: "button", onclick: async () => { await changerStatut(l.id, "acquise"); ecranLecon(ch, l); } }, "J’ai compris cette leçon"),
+    h("button", { class: "btn-sec", type: "button", onclick: async () => { await changerStatut(l.id, "en_cours"); ecranLecon(ch, l); } }, "Je dois la revoir")
+  );
+}
+
+async function deconnexion() {
+  const uid = etat.user && etat.user.id;
+  await synchroniser();
+  try { await sb.auth.signOut(); } catch (e) {}
+  if (uid) { LS.del(cleCache(uid)); LS.del(cleFile(uid)); }
+  LS.del("pdm_dernier");
+  etat = { user: null, profil: null, classe: null, chapitres: [], progression: {}, horsLigne: false };
+  ecranConnexion();
+}
+
+// ---------- Démarrage ----------
+async function demarrer() {
+  try {
+    const { data } = await sb.auth.getSession();
+    if (data && data.session) {
+      etat.user = data.session.user;
+      return charger();
+    }
+  } catch (e) {}
+  // Sans internet, on rouvre la dernière session enregistrée sur cet appareil.
+  const dernier = LS.get("pdm_dernier", null);
+  if (!navigator.onLine && dernier && LS.get(cleCache(dernier), null)) {
+    etat.user = { id: dernier };
+    return charger();
+  }
+  ecranConnexion();
+}
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+demarrer();
+</script>
+</body>
+</html>
